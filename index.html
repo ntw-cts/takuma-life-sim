@@ -4,10 +4,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Takuma Life Sim</title>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;700&display=swap" rel="stylesheet">
+<link href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <style>
 *{box-sizing:border-box}
 body{margin:0;height:100vh;height:100dvh;overflow:hidden;font:14px 'IBM Plex Sans Thai',sans-serif;color:#10253f;background:#cfe3e8}
-#map{position:fixed;inset:0}
+#map{position:fixed;inset:0 0 20px;z-index:0}
 .panel{position:fixed;background:#fff;border-bottom:5px solid #0a9bcd;border-radius:4px;padding:8px;box-shadow:0 2px 10px #0003;z-index:5}
 #top{top:8px;left:8px;right:8px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px}
 #top b{font-size:18px}
@@ -19,7 +21,6 @@ button{cursor:pointer}button:hover{background:#dff4fb}
 dialog{border:0;border-top:6px solid #0a9bcd;border-radius:4px;width:min(92vw,360px)}
 dialog label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0}
 dialog input{width:120px}
-.pin{position:absolute;transform:translate(-50%,-50%)}
 @media(max-width:600px){#log{left:8px;width:auto;top:auto;bottom:120px;max-height:18vh}#tools{top:120px}}
 </style>
 <body>
@@ -82,7 +83,7 @@ const ROUTES=[
  {n:'Kyoto',s:'京都駅',h:3,y:11000,p:[34.9858,135.7588]},
  {n:'Tokyo',s:'東京駅',h:6,y:20000,p:[35.6812,139.7671]}];
 const DEF={t:START,money:823875,food:1200,phone:3000,dorm:0,pay:475375,rate:0.22,log:[]};
-let S={...DEF,log:[]}, map, line;
+let S={...DEF,log:[]}, map, lmap, line;
 try{S={...S,...JSON.parse(localStorage.tls||'{}')}}catch(e){}
 const $=id=>document.getElementById(id);
 const yen=v=>'¥'+Math.round(v).toLocaleString();
@@ -152,6 +153,11 @@ function reset(){if(confirm('ล้างความคืบหน้าทั
 
 // แผนที่: มี key ใช้ Google Maps ไม่มี key ใช้ผังจุดอย่างง่าย
 function draw(r){
+  if(lmap){
+    line&&line.remove();
+    line=L.polyline([HOME.p,r.p],{color:'#0a9bcd',weight:5}).addTo(lmap);
+    lmap.fitBounds(line.getBounds(),{padding:[60,60]});return;
+  }
   if(!map)return;
   line&&line.setMap(null);
   const path=[HOME.p,r.p].map(([lat,lng])=>({lat,lng}));
@@ -163,12 +169,13 @@ window.initMap=()=>{
   map=new google.maps.Map($('map'),{center:{lat:HOME.p[0],lng:HOME.p[1]},zoom:8,disableDefaultUI:true,gestureHandling:'greedy'});
   [HOME,...ROUTES].forEach(x=>new google.maps.Marker({map,position:{lat:x.p[0],lng:x.p[1]},title:x.n,label:x===HOME?'H':''}));
 };
+// ไม่มี key: ใช้ OpenStreetMap ผ่าน Leaflet
 function fallback(){
-  [HOME,...ROUTES.slice(0,5)].forEach(x=>{
-    const b=document.createElement('button');b.className='pin';b.textContent=x.n.split(' (')[0];
-    b.style.left=25+(x.p[1]-132.4)/3.4*55+'%';b.style.top=30+(35-x.p[0])*45+'%';
-    $('map').append(b);
-  });
+  if(!window.L){$('map').textContent='โหลดแผนที่ไม่ได้ ตรวจอินเทอร์เน็ตแล้วรีเฟรช';return}
+  lmap=L.map('map',{zoomControl:false});
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'}).addTo(lmap);
+  [HOME,...ROUTES].forEach(x=>L.circleMarker(x.p,{radius:x===HOME?10:7,color:x===HOME?'#c4262e':'#10253f',fillOpacity:.8}).addTo(lmap).bindTooltip(x===HOME?'Home':x.n,{permanent:true,direction:'bottom'}));
+  lmap.fitBounds(ROUTES.slice(0,5).map(r=>r.p).concat([HOME.p]),{padding:[40,40]});
 }
 ROUTES.forEach((r,i)=>dest.add(new Option(r.n,i)));
 document.querySelectorAll('[data-k]').forEach(i=>i.value=S[i.dataset.k]);
