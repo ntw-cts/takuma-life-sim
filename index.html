@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Takuma Life Sim</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;700&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;overflow:hidden;font:14px 'IBM Plex Sans Thai',sans-serif;color:#10253f;background:#cfe3e8}
+#map{position:fixed;inset:0}
+.panel{position:fixed;background:#fff;border-bottom:5px solid #0a9bcd;border-radius:4px;padding:8px;box-shadow:0 2px 10px #0003;z-index:5}
+#top{top:8px;left:8px;right:8px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 12px}
+#top b{font-size:18px}
+#tools{left:8px;top:96px;display:grid;gap:4px}
+#log{right:8px;top:96px;width:240px;max-height:45vh;overflow:auto;font-size:12px}
+#time{bottom:24px;left:8px;right:8px;display:flex;gap:4px;justify-content:center;flex-wrap:wrap}
+button,select,input{font:inherit;padding:6px 8px;border:1px solid #10253f55;border-radius:4px;background:#fff;color:inherit}
+button{cursor:pointer}button:hover{background:#dff4fb}
+dialog{border:0;border-top:6px solid #0a9bcd;border-radius:4px;width:min(92vw,360px)}
+dialog label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0}
+dialog input{width:120px}
+.pin{position:absolute;transform:translate(-50%,-50%)}
+@media(max-width:600px){#log{left:8px;width:auto;top:auto;bottom:120px;max-height:18vh}#tools{top:120px}}
+</style>
+<body>
+<div id="map"></div>
+<div class="panel" id="top">
+  <span><b id="clock"></b> JST</span>
+  <span>เงินเหลือ <b id="money"></b> <small id="thb"></small></span>
+  <span id="next"></span>
+</div>
+<div class="panel" id="tools">
+  <button onclick="spend('โรงอาหาร (มื้อพิเศษ)',500,1)">🍛 กิน</button>
+  <button onclick="spend('คอนบินิ',700,0.5)">🏪 คอนบินิ</button>
+  <button onclick="spend('ของใช้',1500,1)">🛒 ของใช้</button>
+  <button onclick="custom()">✏️ จ่ายเอง</button>
+  <button onclick="trip.showModal();preview()">🚆 ทริป</button>
+  <button onclick="cfg.showModal()">⚙️ ตั้งค่า</button>
+</div>
+<div class="panel" id="log"></div>
+<div class="panel" id="time">
+  <button onclick="pass(1)">+1 ชม.</button>
+  <button onclick="pass(24)">+1 วัน</button>
+  <button onclick="pass(168)">+1 สัปดาห์</button>
+  <button onclick="toPay()">ไปวันเงินเข้า</button>
+</div>
+
+<dialog id="trip">
+  <b>วางแผนทริปไปกลับ</b>
+  <label>ปลายทาง <select id="dest" onchange="preview()"></select></label>
+  <label>ค้างกี่คืน <input id="nights" type="number" min="0" value="1" oninput="preview()"></label>
+  <label>ค่าที่พักต่อคืน ¥ <input id="hotel" type="number" min="0" value="7000" oninput="preview()"></label>
+  <p id="info"></p>
+  <button onclick="go()">ออกเดินทาง</button>
+  <button onclick="real()">ดูเส้นทางจริง</button>
+  <button onclick="trip.close()">ปิด</button>
+</dialog>
+
+<dialog id="cfg">
+  <b>ตั้งค่า</b>
+  <label>ค่าอาหารต่อวัน ¥ <input data-k="food" type="number" min="0"></label>
+  <label>ค่ามือถือต่อเดือน ¥ <input data-k="phone" type="number" min="0"></label>
+  <label>ค่าหอที่จ่ายเองต่อเดือน ¥ <input data-k="dorm" type="number" min="0"></label>
+  <label>เงินโอนต่อไตรมาส ¥ <input data-k="pay" type="number" min="0"></label>
+  <label>1 เยน = กี่บาท <input data-k="rate" type="number" step="0.01" min="0"></label>
+  <label>Google Maps API key <input id="key" type="password"></label>
+  <button onclick="save();location.reload()">บันทึก</button>
+  <button onclick="reset()">เริ่มเกมใหม่</button>
+  <button onclick="cfg.close()">ปิด</button>
+</dialog>
+
+<script>
+// เวลา JST เก็บในช่อง UTC เพื่อไม่ให้ timezone ของเครื่องมารบกวน
+const H=36e5, START=Date.UTC(2027,3,1,8);
+const HOME={n:'詫間キャンパス (Home)',p:[34.2355,133.6370]};
+// เวลา/ค่าโดยสารเที่ยวเดียวเป็นค่าประมาณ ให้แก้ตามจริง
+const ROUTES=[
+ {n:'Takamatsu',s:'高松駅',h:1.2,y:950,p:[34.3506,134.0466]},
+ {n:'Okayama',s:'岡山駅',h:1.5,y:3000,p:[34.6655,133.9177]},
+ {n:'Hiroshima',s:'広島駅',h:2.7,y:9000,p:[34.3975,132.4753]},
+ {n:'Osaka',s:'新大阪駅',h:2.7,y:9500,p:[34.7335,135.5002]},
+ {n:'Kyoto',s:'京都駅',h:3,y:11000,p:[34.9858,135.7588]},
+ {n:'Tokyo',s:'東京駅',h:6,y:20000,p:[35.6812,139.7671]}];
+const DEF={t:START,money:823875,food:1200,phone:3000,dorm:0,pay:475375,rate:0.22,log:[]};
+let S={...DEF,log:[]}, map, line;
+try{S={...S,...JSON.parse(localStorage.tls||'{}')}}catch(e){}
+const $=id=>document.getElementById(id);
+const yen=v=>'¥'+Math.round(v).toLocaleString();
+const fmt=t=>new Date(t).toLocaleString('th-TH-u-ca-gregory',{timeZone:'UTC',weekday:'short',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
+const store=(k,v)=>{try{localStorage[k]=v}catch(e){}};
+
+function add(name,amt){S.money+=amt;S.log.unshift([S.t,name,amt]);S.log.length=Math.min(S.log.length,100)}
+function nextPay(t){const d=new Date(t);let y=d.getUTCFullYear(),m=Math.floor(d.getUTCMonth()/3)*3+3;return Math.max(Date.UTC(y,m,1),Date.UTC(2027,6,1))}
+// เดินเวลา หักรายจ่ายเมื่อข้ามวัน/เดือน และรับเงินโอน
+function advance(h){
+  const end=S.t+h*H;
+  for(;;){
+    const mid=(Math.floor(S.t/864e5)+1)*864e5;
+    if(mid>end)break;
+    const pay=nextPay(S.t);
+    S.t=mid;
+    if(mid===pay)add('เงินโอนรายไตรมาส',S.pay);
+    if(S.food)add('อาหารประจำวัน',-S.food);
+    if(new Date(mid).getUTCDate()===1){
+      if(S.phone)add('ค่ามือถือ',-S.phone);
+      if(S.dorm)add('ค่าหอ',-S.dorm);
+    }
+  }
+  S.t=end;
+}
+function pass(h){advance(h);render()}
+function toPay(){pass((nextPay(S.t)-S.t)/H)}
+function spend(n,v,h){if(v>S.money)return alert('เงินไม่พอ');add(n,-v);pass(h)}
+function custom(){
+  const n=prompt('จ่ายค่าอะไร'); if(!n)return;
+  const v=Number(prompt('กี่เยน')); if(v>0)spend(n,v,0);
+}
+function plan(){
+  const r=ROUTES[dest.value], n=Math.max(0,Math.floor(+nights.value||0));
+  return {r,n,cost:r.y*2+n*Math.max(0,+hotel.value||0),hours:r.h*2+(n?n*24:4)};
+}
+function preview(){
+  const p=plan();
+  info.textContent=`เดินทางเที่ยวละ ~${p.r.h} ชม. รวม ~${yen(p.cost)} ถึงปลายทาง ${fmt(S.t+p.r.h*H)} กลับถึง ${fmt(S.t+p.hours*H)}`;
+  draw(p.r);
+}
+function go(){
+  const p=plan(); if(p.cost>S.money)return alert('เงินไม่พอสำหรับทริปนี้');
+  add('ทริป '+p.r.n,-p.cost);trip.close();pass(p.hours);
+}
+function real(){
+  window.open('https://www.google.com/maps/dir/?api=1&travelmode=transit&origin='+encodeURIComponent('詫間駅')+'&destination='+encodeURIComponent(plan().r.s),'_blank');
+}
+function render(){
+  clock.textContent=fmt(S.t);money.textContent=yen(S.money);
+  thb.textContent='≈ '+Math.round(S.money*S.rate).toLocaleString()+' บาท';
+  next.textContent=`เงินเข้าอีก ${Math.ceil((nextPay(S.t)-S.t)/864e5)} วัน`;
+  $('log').textContent='';
+  (S.log.length?S.log:[[S.t,'ยังไม่มีรายการ',0]]).forEach(([t,n,a])=>{
+    const d=document.createElement('div');
+    d.textContent=`${fmt(t)}: ${n} ${a?(a>0?'+':'−')+yen(Math.abs(a)):''}`;
+    $('log').append(d);
+  });
+  money.style.color=S.money<0?'#c4262e':'';
+  store('tls',JSON.stringify(S));
+}
+function save(){
+  document.querySelectorAll('[data-k]').forEach(i=>S[i.dataset.k]=Math.max(0,+i.value||0));
+  store('tlsKey',$('key').value.trim());render();
+}
+function reset(){if(confirm('ล้างความคืบหน้าทั้งหมด?')){S={...S,t:START,money:DEF.money,log:[]};render();cfg.close()}}
+
+// แผนที่: มี key ใช้ Google Maps ไม่มี key ใช้ผังจุดอย่างง่าย
+function draw(r){
+  if(!map)return;
+  line&&line.setMap(null);
+  const path=[HOME.p,r.p].map(([lat,lng])=>({lat,lng}));
+  line=new google.maps.Polyline({path,map,strokeColor:'#0a9bcd',strokeWeight:5});
+  const b=new google.maps.LatLngBounds();path.forEach(x=>b.extend(x));map.fitBounds(b,120);
+}
+window.initMap=()=>{
+  $('map').textContent='';
+  map=new google.maps.Map($('map'),{center:{lat:HOME.p[0],lng:HOME.p[1]},zoom:8,disableDefaultUI:true,gestureHandling:'greedy'});
+  [HOME,...ROUTES].forEach(x=>new google.maps.Marker({map,position:{lat:x.p[0],lng:x.p[1]},title:x.n,label:x===HOME?'H':''}));
+};
+function fallback(){
+  [HOME,...ROUTES.slice(0,5)].forEach(x=>{
+    const b=document.createElement('button');b.className='pin';b.textContent=x.n.split(' (')[0];
+    b.style.left=25+(x.p[1]-132.4)/3.4*55+'%';b.style.top=30+(35-x.p[0])*45+'%';
+    $('map').append(b);
+  });
+}
+ROUTES.forEach((r,i)=>dest.add(new Option(r.n,i)));
+document.querySelectorAll('[data-k]').forEach(i=>i.value=S[i.dataset.k]);
+let key='';try{key=localStorage.tlsKey||''}catch(e){}
+$('key').value=key;
+if(key){const s=document.createElement('script');s.src='https://maps.googleapis.com/maps/api/js?callback=initMap&key='+encodeURIComponent(key);s.onerror=fallback;document.head.append(s)}else fallback();
+render();
+</script>
+</body>
+</html>
